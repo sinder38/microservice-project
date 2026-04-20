@@ -43,17 +43,38 @@ impl Auth for AuthService {
     ) -> Result<Response<SignInResponse>, Status> {
         println!("Got a request: {:?}", request);
 
-        let req = request.into_inner();
+        let SignInRequest { username, password } = request.into_inner();
 
-        let result: Option<String> = todo!(); // Get user's uuid from `users_service`. Panic if the lock is poisoned.
+        let result: Option<String> = self
+            .users_service
+            .lock()
+            .expect("users_service poisoned")
+            .get_user_uuid(username, password);
 
         // Match on `result`. If `result` is `None` return a SignInResponse with a the `status_code` set to `Failure`
         // and `user_uuid`/`session_token` set to empty strings.
-        let user_uuid: String = todo!();
+        let user_uuid: String = if let Some(uuid) = result {
+            uuid
+        } else {
+            let message = SignInResponse {
+                status_code: StatusCode::Failure.into(),
+                user_uuid: "".to_string(),
+                session_token: "".to_string(),
+            };
+            return Ok(Response::new(message));
+        };
 
-        let session_token: String = todo!(); // Create new session using `sessions_service`. Panic if the lock is poisoned.
+        let session_token: String = self
+            .sessions_service
+            .lock()
+            .expect("sessions_service is poisoned")
+            .create_session(&user_uuid);
 
-        let reply: SignInResponse = todo!(); // Create a `SignInResponse` with `status_code` set to `Success`
+        let reply: SignInResponse = SignInResponse {
+            status_code: StatusCode::Success.into(),
+            user_uuid,
+            session_token,
+        };
 
         Ok(Response::new(reply))
     }
@@ -64,17 +85,26 @@ impl Auth for AuthService {
     ) -> Result<Response<SignUpResponse>, Status> {
         println!("Got a request: {:?}", request);
 
-        let req = request.into_inner();
+        let SignUpRequest { username, password } = request.into_inner();
 
-        let result: Result<(), String> = todo!(); // Create a new user through `users_service`. Panic if the lock is poisoned.
+        let result: Result<(), String> = self
+            .users_service
+            .lock()
+            .expect("user_service poisoned")
+            .create_user(username, password);
 
-        // TODO: Return a `SignUpResponse` with the appropriate `status_code` based on `result`.
         match result {
             Ok(_) => {
-                todo!()
+                let msg = SignUpResponse {
+                    status_code: StatusCode::Success.into(),
+                };
+                return Ok(Response::new(msg));
             }
             Err(_) => {
-                todo!()
+                let msg = SignUpResponse {
+                    status_code: StatusCode::Failure.into(),
+                };
+                return Ok(Response::new(msg));
             }
         }
     }
@@ -87,9 +117,14 @@ impl Auth for AuthService {
 
         let req = request.into_inner();
 
-        // TODO: Delete session using `sessions_service`.
+        self.sessions_service
+            .lock()
+            .expect("sessions_service is poisoned")
+            .delete_session(&req.session_token);
 
-        let reply: SignOutResponse = todo!(); // Create `SignOutResponse` with `status_code` set to `Success`
+        let reply: SignOutResponse = SignOutResponse {
+            status_code: StatusCode::Success.into(),
+        };
 
         Ok(Response::new(reply))
     }
@@ -97,7 +132,7 @@ impl Auth for AuthService {
 
 #[cfg(test)]
 mod tests {
-    use crate::{users::UsersImpl, sessions::SessionsImpl};
+    use crate::{sessions::SessionsImpl, users::UsersImpl};
 
     use super::*;
 
@@ -212,7 +247,7 @@ mod tests {
         let auth_service = AuthService::new(users_service, sessions_service);
 
         let request = tonic::Request::new(SignOutRequest {
-            session_token: "".to_owned()
+            session_token: "".to_owned(),
         });
 
         let result = auth_service.sign_out(request).await.unwrap();
